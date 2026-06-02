@@ -1,0 +1,154 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:barberpro/core/config/constants.dart';
+import 'package:barberpro/core/services/storage_service.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+class AiStylistScreen extends ConsumerStatefulWidget {
+  const AiStylistScreen({super.key});
+
+  @override
+  ConsumerState<AiStylistScreen> createState() => _AiStylistScreenState();
+}
+
+class _AiStylistScreenState extends ConsumerState<AiStylistScreen> {
+  File? _selectedImage;
+  bool _isLoading = false;
+  Map<String, dynamic>? _aiResult;
+
+  Future<void> _generateStyle() async {
+    final image = await ref.read(storageServiceProvider).pickImage();
+    if (image == null) return;
+
+    setState(() {
+      _selectedImage = image;
+      _isLoading = true;
+      _aiResult = null;
+    });
+
+    try {
+      final bytes = await image.readAsBytes();
+      final base64Image = base64Encode(bytes);
+
+      final result = await FirebaseFunctions.instance
+          .httpsCallable('generateStyleAI')
+          .call({'imageBase64': base64Image});
+
+      final data = result.data;
+      if (data['success'] == true) {
+        setState(() {
+          _aiResult = data['data']; // JSON formatda keladi
+        });
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Xatolik: $e")));
+    } finally {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text("AI Stilist (Gemini)")),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Rasm Yuklash joyi
+            GestureDetector(
+              onTap: _isLoading ? null : _generateStyle,
+              child: Container(
+                height: 300,
+                decoration: BoxDecoration(
+                  color: Colors.grey[200],
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: AppColors.primary, width: 2),
+                  image: _selectedImage != null
+                      ? DecorationImage(image: FileImage(_selectedImage!), fit: BoxFit.cover)
+                      : null,
+                ),
+                child: _selectedImage == null
+                    ? Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: const [
+                    Icon(Icons.add_a_photo, size: 50, color: Colors.grey),
+                    SizedBox(height: 10),
+                    Text("Rasm yuklash uchun bosing"),
+                  ],
+                )
+                    : null,
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            if (_isLoading)
+              const Center(child: CircularProgressIndicator())
+            else if (_aiResult != null)
+              _buildAiResults(),
+
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _isLoading ? null : _generateStyle,
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text("Boshqa rasm yuklash"),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiResults() {
+    final analysis = _aiResult!['analysis'] as String?;
+    final styles = _aiResult!['styles'] as List<dynamic>?;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.blue.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.blue.withOpacity(0.3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text("🤖 AI Tahlili:", style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              Text(analysis ?? "Tahlil topilmadi", style: const TextStyle(fontSize: 14)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        const Text("Sizga mos keladigan 3 ta uslub:", style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        if (styles != null)
+          ...styles.map((style) {
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              elevation: 2,
+              child: ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.primary,
+                  child: Icon(Icons.content_cut, color: Colors.black),
+                ),
+                title: Text(style['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(style['description'] ?? ''),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
